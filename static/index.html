@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Textile Seamless Tester</title>
+    <link rel="stylesheet" href="/ui/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">API tester</p>
+          <h1>Textile Seamless Converter</h1>
+        </div>
+        <div class="status-pill" id="healthStatus">
+          <span class="status-dot"></span>
+          Checking API
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="panel controls-panel" aria-label="Request controls">
+          <div class="section-heading">
+            <h2>Input</h2>
+            <button class="ghost-button" id="resetButton" type="button">Reset</button>
+          </div>
+
+          <label class="drop-zone" for="fileInput" id="dropZone">
+            <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" />
+            <span class="drop-title">Choose textile image</span>
+            <span class="drop-subtitle">PNG, JPG, or WEBP up to the configured limit</span>
+          </label>
+
+          <div class="preview-frame" id="sourcePreview">
+            <span>No image selected</span>
+          </div>
+
+          <dl class="meta-list" id="uploadMeta">
+            <div>
+              <dt>File ID</dt>
+              <dd id="fileIdValue">Not uploaded</dd>
+            </div>
+            <div>
+              <dt>Dimensions</dt>
+              <dd id="dimensionsValue">-</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd id="sizeValue">-</dd>
+            </div>
+          </dl>
+
+          <button class="primary-button" id="uploadButton" type="button" disabled>
+            Upload image
+          </button>
+
+          <div class="form-grid">
+            <label>
+              <span>Description</span>
+              <textarea
+                id="descriptionInput"
+                maxlength="500"
+                rows="4"
+                placeholder="Optional notes, e.g. floral cotton with small motifs"
+              ></textarea>
+            </label>
+
+            <label>
+              <span>Pattern style</span>
+              <select id="patternStyleSelect">
+                <option value="seamless_tile">Seamless tile</option>
+                <option value="half_drop">Half drop</option>
+                <option value="mirror">Mirror</option>
+                <option value="diagonal">Diagonal</option>
+                <option value="ogee">Ogee</option>
+              </select>
+            </label>
+
+            <label>
+              <span>Color treatment</span>
+              <select id="colorTreatmentSelect">
+                <option value="preserve">Preserve</option>
+                <option value="harmonise">Harmonise</option>
+                <option value="mono">Mono</option>
+                <option value="invert">Invert</option>
+                <option value="vintage">Vintage</option>
+              </select>
+            </label>
+          </div>
+
+          <fieldset class="segmented-control">
+            <legend>Scale</legend>
+            <label>
+              <input type="radio" name="scale" value="1x" />
+              <span>1x</span>
+            </label>
+            <label>
+              <input type="radio" name="scale" value="2x" checked />
+              <span>2x</span>
+            </label>
+            <label>
+              <input type="radio" name="scale" value="3x" />
+              <span>3x</span>
+            </label>
+          </fieldset>
+
+          <label class="range-row">
+            <span>Output size</span>
+            <input id="outputSizeRange" type="range" min="128" max="2048" step="128" value="512" />
+            <input id="outputSizeInput" type="number" min="128" max="2048" step="128" value="512" />
+          </label>
+
+          <div class="action-grid">
+            <button class="primary-button" id="analyseButton" type="button" disabled>
+              Analyse
+            </button>
+            <button class="secondary-button" id="processButton" type="button" disabled>
+              Process tile
+            </button>
+            <button class="secondary-button" id="downloadButton" type="button" disabled>
+              Download PNG
+            </button>
+          </div>
+        </section>
+
+        <section class="results-layout" aria-label="Results">
+          <div class="panel response-panel">
+            <div class="section-heading">
+              <h2>Analysis</h2>
+              <span id="analysisState" class="muted">Waiting</span>
+            </div>
+            <div class="analysis-grid">
+              <article>
+                <h3>Pattern</h3>
+                <p id="patternText">Upload an image and run analysis.</p>
+              </article>
+              <article>
+                <h3>Technique</h3>
+                <p id="techniqueText">-</p>
+              </article>
+              <article>
+                <h3>Color Notes</h3>
+                <p id="colorText">-</p>
+              </article>
+            </div>
+            <div class="code-block">
+              <div class="code-heading">
+                <span>CSS</span>
+                <button class="ghost-button" id="copyCssButton" type="button" disabled>Copy</button>
+              </div>
+              <pre id="cssCode">.pattern { }</pre>
+            </div>
+            <ul class="tips-list" id="tipsList"></ul>
+          </div>
+
+          <div class="panel tile-panel">
+            <div class="section-heading">
+              <h2>Processed Tile</h2>
+              <span id="tileState" class="muted">Waiting</span>
+            </div>
+            <div class="tile-preview" id="tilePreview">
+              <span>No tile yet</span>
+            </div>
+            <div class="tile-meta" id="tileMeta">Run Process tile to preview a repeat.</div>
+          </div>
+
+          <div class="panel log-panel">
+            <div class="section-heading">
+              <h2>Response Log</h2>
+              <button class="ghost-button" id="clearLogButton" type="button">Clear</button>
+            </div>
+            <pre id="responseLog">Ready.</pre>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/ui/app.js"></script>
+  </body>
+</html>
