@@ -62,6 +62,7 @@ class ProcessRequest(BaseModel):
     color_treatment: ColorTreatment = ColorTreatment.preserve
     scale: ScaleOption = ScaleOption.two_x
     output_size: int = Field(default=512, ge=128, le=2048)
+    use_gemini: Optional[bool] = None
 
 
 class ProcessResponse(BaseModel):
@@ -71,6 +72,7 @@ class ProcessResponse(BaseModel):
     height: int
     pattern_style: str
     color_treatment: str
+    generation_source: str
 
 
 # --- Health ---

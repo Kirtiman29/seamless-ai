@@ -1,5 +1,6 @@
 import base64
 import io
+import logging
 import math
 from pathlib import Path
 
@@ -7,6 +8,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOp
 
 from models.schemas import ColorTreatment, PatternStyle, ProcessRequest, ProcessResponse
 from utils.config import settings
+
+logger = logging.getLogger("textile_api.image_service")
 
 
 def _apply_color_treatment(img: Image.Image, treatment: ColorTreatment) -> Image.Image:
@@ -278,12 +281,20 @@ def _apply_pattern_style(img: Image.Image, style: PatternStyle, size: int) -> Im
     return _make_seamless(img, size)
 
 
-def _render_tile(req: ProcessRequest, file_path: Path) -> Image.Image:
+def _render_tile(req: ProcessRequest, file_path: Path) -> tuple[Image.Image, str]:
     with Image.open(file_path) as img:
         treated = _apply_color_treatment(img, req.color_treatment)
-        if settings.USE_GEMINI_IMAGE_GENERATION:
-            return _generate_gemini_tile(treated, req)
-        return _apply_pattern_style(treated, req.pattern_style, req.output_size)
+        use_gemini = settings.USE_GEMINI_IMAGE_GENERATION if req.use_gemini is None else req.use_gemini
+        logger.info(
+            "RENDER route file_id=%s source=%s global_gemini=%s request_use_gemini=%s",
+            req.file_id,
+            "gemini" if use_gemini else "local",
+            settings.USE_GEMINI_IMAGE_GENERATION,
+            req.use_gemini,
+        )
+        if use_gemini:
+            return _generate_gemini_tile(treated, req), "gemini"
+        return _apply_pattern_style(treated, req.pattern_style, req.output_size), "local"
 
 
 def _generate_gemini_tile(img: Image.Image, req: ProcessRequest) -> Image.Image:
@@ -296,9 +307,24 @@ def _generate_gemini_tile(img: Image.Image, req: ProcessRequest) -> Image.Image:
     except ImportError as exc:
         raise RuntimeError("google-genai is not installed. Run 'pip install -r requirements.txt'.") from exc
 
-    client = genai.Client(api_key=settings.GEMINI_API_KEY)
+    client = genai.Client(
+        api_key=settings.GEMINI_API_KEY,
+        http_options=types.HttpOptions(
+            client_args={"trust_env": settings.GEMINI_TRUST_ENV},
+            async_client_args={"trust_env": settings.GEMINI_TRUST_ENV},
+            timeout=120000,
+        ),
+    )
     prompt = _build_gemini_image_prompt(req)
     image = _prepare_square(img, min(max(req.output_size, 512), 1024)).convert("RGB")
+    logger.info(
+        "GEMINI image generation start model=%s input_size=%sx%s output_size=%s trust_env=%s",
+        settings.GEMINI_IMAGE_MODEL,
+        image.width,
+        image.height,
+        req.output_size,
+        settings.GEMINI_TRUST_ENV,
+    )
 
     response = client.models.generate_content(
         model=settings.GEMINI_IMAGE_MODEL,
@@ -308,7 +334,6 @@ def _generate_gemini_tile(img: Image.Image, req: ProcessRequest) -> Image.Image:
             image_config=types.ImageConfig(
                 aspect_ratio="1:1",
                 image_size="1K",
-                output_mime_type="image/png",
             ),
         ),
     )
@@ -317,8 +342,16 @@ def _generate_gemini_tile(img: Image.Image, req: ProcessRequest) -> Image.Image:
     if generated is None:
         raise RuntimeError("Gemini did not return an image. Try another Gemini image model or prompt.")
 
-    tile = _prepare_square(generated, req.output_size)
-    return _match_outer_edges(tile)
+    final = _prepare_square(generated, req.output_size)
+    logger.info(
+        "GEMINI image generation done model=%s generated_size=%sx%s final_size=%sx%s",
+        settings.GEMINI_IMAGE_MODEL,
+        generated.width,
+        generated.height,
+        final.width,
+        final.height,
+    )
+    return final
 
 
 def _build_gemini_image_prompt(req: ProcessRequest) -> str:
@@ -337,17 +370,22 @@ def _build_gemini_image_prompt(req: ProcessRequest) -> str:
         ColorTreatment.vintage: "apply a soft vintage faded textile look",
     }
 
-    return f"""Use the uploaded textile image as the visual reference and generate a new production-ready seamless textile tile.
+    return f"""You are a senior textile surface-pattern designer creating a production repeat tile.
+
+Use the uploaded image only as motif/style reference. Do not crop, paste, resize, mirror, frame, or tile the uploaded image itself. Redraw a new seamless textile tile from scratch in the same visual language.
 
 Requirements:
-- Output one square image only, no border, no frame, no labels, no mockup.
+- Output exactly one square tile image only. Do not output a 3x3 preview grid.
+- No border, no frame, no labels, no mockup, no visible tile outline.
 - Make {style_labels[req.pattern_style]}.
 - {color_labels[req.color_treatment]}.
-- Keep the same textile/print style, motif scale, brush texture, and design character.
-- Redraw edge motifs naturally so they continue across tile boundaries.
-- The left edge must match the right edge, and the top edge must match the bottom edge.
-- No visible join line, no box shape, no transparent ghosting, no blurred border band.
-- The tile should look like one continuous fabric pattern when repeated in a 3 by 3 grid.
+- Keep the same textile/print style, motif scale, brush texture, color balance, and design character.
+- Design the full square as a true repeat tile, not as a cropped illustration.
+- The left edge must continue perfectly into the right edge. The top edge must continue perfectly into the bottom edge.
+- If any flower, leaf, branch, stem, line, texture, shadow, or background wash touches one edge, draw its exact natural continuation on the opposite edge.
+- Avoid cutting important motifs at an edge unless the matching continuation appears on the opposite edge.
+- No visible join line, no hard square seam, no box shape, no transparent ghosting, no blurred border band, no repeated pasted patch.
+- Before finalizing, mentally test the tile repeated in a 3 by 3 grid. The repeated fabric must look like one continuous image.
 """
 
 
@@ -357,12 +395,29 @@ def _extract_gemini_image(response) -> Image.Image | None:
         if callable(as_image):
             image = as_image()
             if image is not None:
-                return image.convert("RGBA")
+                converted = _coerce_to_pil_image(image)
+                if converted is not None:
+                    return converted
 
         inline_data = getattr(part, "inline_data", None)
         data = getattr(inline_data, "data", None)
         if data:
             return Image.open(io.BytesIO(data)).convert("RGBA")
+
+    return None
+
+
+def _coerce_to_pil_image(image) -> Image.Image | None:
+    if isinstance(image, Image.Image):
+        return image.convert("RGBA")
+
+    image_bytes = getattr(image, "image_bytes", None)
+    if image_bytes:
+        return Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+
+    loaded = getattr(image, "_loaded_image", None)
+    if isinstance(loaded, Image.Image):
+        return loaded.convert("RGBA")
 
     return None
 
@@ -375,7 +430,7 @@ def _png_bytes(tile: Image.Image) -> bytes:
 
 
 def process_image(req: ProcessRequest, file_path: Path) -> ProcessResponse:
-    tile = _render_tile(req, file_path)
+    tile, generation_source = _render_tile(req, file_path)
     tile_b64 = base64.standard_b64encode(_png_bytes(tile)).decode("utf-8")
 
     return ProcessResponse(
@@ -385,9 +440,9 @@ def process_image(req: ProcessRequest, file_path: Path) -> ProcessResponse:
         height=tile.height,
         pattern_style=req.pattern_style.value,
         color_treatment=req.color_treatment.value,
+        generation_source=generation_source,
     )
 
-
 def get_png_bytes(req: ProcessRequest, file_path: Path) -> bytes:
-    tile = _render_tile(req, file_path)
+    tile, _generation_source = _render_tile(req, file_path)
     return _png_bytes(tile)

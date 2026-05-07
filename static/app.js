@@ -12,7 +12,8 @@ const els = {
   sourcePreview: document.querySelector("#sourcePreview"),
   uploadButton: document.querySelector("#uploadButton"),
   analyseButton: document.querySelector("#analyseButton"),
-  processButton: document.querySelector("#processButton"),
+  geminiButton: document.querySelector("#geminiButton"),
+  localButton: document.querySelector("#localButton"),
   downloadButton: document.querySelector("#downloadButton"),
   resetButton: document.querySelector("#resetButton"),
   clearLogButton: document.querySelector("#clearLogButton"),
@@ -79,7 +80,7 @@ function selectedScale() {
   return document.querySelector("input[name='scale']:checked").value;
 }
 
-function requestPayload(includeOutputSize = false) {
+function requestPayload(includeOutputSize = false, useGemini = null) {
   if (!state.upload?.file_id) {
     throw new Error("Upload an image first.");
   }
@@ -100,13 +101,18 @@ function requestPayload(includeOutputSize = false) {
     payload.output_size = Number(els.outputSizeInput.value);
   }
 
+  if (useGemini !== null) {
+    payload.use_gemini = useGemini;
+  }
+
   return payload;
 }
 
 function updateActionState() {
   const hasUpload = Boolean(state.upload?.file_id);
   els.analyseButton.disabled = !hasUpload;
-  els.processButton.disabled = !hasUpload;
+  els.geminiButton.disabled = !hasUpload;
+  els.localButton.disabled = !hasUpload;
   els.downloadButton.disabled = !hasUpload;
   els.copyCssButton.disabled = !state.analysis?.css_code;
 }
@@ -178,7 +184,8 @@ function renderTile(tile) {
     els.tilePreview.appendChild(preview);
   };
   image.src = imageUrl;
-  els.tileMeta.textContent = `${tile.width} x ${tile.height}, 3x repeat preview, ${tile.pattern_style}, ${tile.color_treatment}`;
+  const source = tile.generation_source === "gemini" ? "Gemini generated" : "Local processing";
+  els.tileMeta.textContent = `${source} | ${tile.width} x ${tile.height}, 3x repeat preview, ${tile.pattern_style}, ${tile.color_treatment}`;
 }
 
 function resetUi() {
@@ -282,11 +289,12 @@ async function analyseImage() {
   }
 }
 
-async function processTile() {
-  setButtonBusy(els.processButton, true, "Processing");
+async function processTile(useGemini) {
+  const button = useGemini ? els.geminiButton : els.localButton;
+  setButtonBusy(button, true, useGemini ? "Generating" : "Processing");
   els.tileState.textContent = "Running";
   try {
-    const payload = requestPayload(true);
+    const payload = requestPayload(true, useGemini);
     const tile = await apiJson("/api/process", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -301,7 +309,7 @@ async function processTile() {
     els.tileState.textContent = "Failed";
     logResponse("Processing failed", error.message);
   } finally {
-    setButtonBusy(els.processButton, false);
+    setButtonBusy(button, false);
     updateActionState();
   }
 }
@@ -309,7 +317,7 @@ async function processTile() {
 async function downloadTile() {
   setButtonBusy(els.downloadButton, true, "Preparing");
   try {
-    const payload = requestPayload(true);
+    const payload = requestPayload(true, state.tile?.generation_source !== "local");
     const response = await fetch("/api/process/download", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -385,7 +393,8 @@ els.outputSizeInput.addEventListener("change", () => {
 
 els.uploadButton.addEventListener("click", uploadImage);
 els.analyseButton.addEventListener("click", analyseImage);
-els.processButton.addEventListener("click", processTile);
+els.geminiButton.addEventListener("click", () => processTile(true));
+els.localButton.addEventListener("click", () => processTile(false));
 els.downloadButton.addEventListener("click", downloadTile);
 els.resetButton.addEventListener("click", resetUi);
 els.clearLogButton.addEventListener("click", () => logResponse("Ready.", ""));

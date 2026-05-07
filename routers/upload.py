@@ -1,5 +1,5 @@
+import logging
 import uuid
-import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
@@ -9,6 +9,7 @@ from models.schemas import UploadResponse
 from utils.config import settings
 
 router = APIRouter()
+logger = logging.getLogger("textile_api.upload")
 
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_BYTES = settings.MAX_FILE_SIZE_MB * 1024 * 1024
@@ -16,8 +17,15 @@ MAX_BYTES = settings.MAX_FILE_SIZE_MB * 1024 * 1024
 
 @router.post("/upload", response_model=UploadResponse)
 async def upload_image(file: UploadFile = File(...)):
+    logger.info(
+        "UPLOAD start filename=%s content_type=%s",
+        file.filename,
+        file.content_type,
+    )
+
     # Validate content type
     if file.content_type not in ALLOWED_TYPES:
+        logger.warning("UPLOAD rejected filename=%s reason=invalid_type", file.filename)
         raise HTTPException(
             status_code=400,
             detail=f"Invalid file type '{file.content_type}'. Allowed: JPEG, PNG, WEBP.",
@@ -27,6 +35,7 @@ async def upload_image(file: UploadFile = File(...)):
 
     # Validate size
     if len(contents) > MAX_BYTES:
+        logger.warning("UPLOAD rejected filename=%s reason=file_too_large bytes=%s", file.filename, len(contents))
         raise HTTPException(
             status_code=413,
             detail=f"File too large. Maximum size is {settings.MAX_FILE_SIZE_MB}MB.",
@@ -44,7 +53,17 @@ async def upload_image(file: UploadFile = File(...)):
             width, height = img.size
     except Exception:
         save_path.unlink(missing_ok=True)
+        logger.exception("UPLOAD rejected filename=%s reason=image_read_failed", file.filename)
         raise HTTPException(status_code=400, detail="Could not read image. File may be corrupted.")
+
+    logger.info(
+        "UPLOAD done file_id=%s filename=%s size=%skb dimensions=%sx%s",
+        f"{file_id}{suffix}",
+        file.filename,
+        round(len(contents) / 1024, 2),
+        width,
+        height,
+    )
 
     return UploadResponse(
         file_id=f"{file_id}{suffix}",
