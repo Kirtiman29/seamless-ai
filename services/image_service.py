@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from models.schemas import ColorTreatment, PatternStyle, ProcessRequest, ProcessResponse
+from utils.config import settings
 
 
 def _apply_color_treatment(img: Image.Image, treatment: ColorTreatment) -> Image.Image:
@@ -280,7 +281,90 @@ def _apply_pattern_style(img: Image.Image, style: PatternStyle, size: int) -> Im
 def _render_tile(req: ProcessRequest, file_path: Path) -> Image.Image:
     with Image.open(file_path) as img:
         treated = _apply_color_treatment(img, req.color_treatment)
+        if settings.USE_GEMINI_IMAGE_GENERATION:
+            return _generate_gemini_tile(treated, req)
         return _apply_pattern_style(treated, req.pattern_style, req.output_size)
+
+
+def _generate_gemini_tile(img: Image.Image, req: ProcessRequest) -> Image.Image:
+    if not settings.GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError as exc:
+        raise RuntimeError("google-genai is not installed. Run 'pip install -r requirements.txt'.") from exc
+
+    client = genai.Client(api_key=settings.GEMINI_API_KEY)
+    prompt = _build_gemini_image_prompt(req)
+    image = _prepare_square(img, min(max(req.output_size, 512), 1024)).convert("RGB")
+
+    response = client.models.generate_content(
+        model=settings.GEMINI_IMAGE_MODEL,
+        contents=[prompt, image],
+        config=types.GenerateContentConfig(
+            response_modalities=[types.Modality.TEXT, types.Modality.IMAGE],
+            image_config=types.ImageConfig(
+                aspect_ratio="1:1",
+                image_size="1K",
+                output_mime_type="image/png",
+            ),
+        ),
+    )
+
+    generated = _extract_gemini_image(response)
+    if generated is None:
+        raise RuntimeError("Gemini did not return an image. Try another Gemini image model or prompt.")
+
+    tile = _prepare_square(generated, req.output_size)
+    return _match_outer_edges(tile)
+
+
+def _build_gemini_image_prompt(req: ProcessRequest) -> str:
+    style_labels = {
+        PatternStyle.seamless_tile: "a straight square seamless repeat tile",
+        PatternStyle.half_drop: "a half-drop textile repeat tile with staggered motif flow",
+        PatternStyle.mirror: "a mirror-repeat textile tile with reflected symmetry",
+        PatternStyle.diagonal: "a diagonal-flow seamless textile repeat tile",
+        PatternStyle.ogee: "an ogee / medallion seamless textile repeat tile",
+    }
+    color_labels = {
+        ColorTreatment.preserve: "preserve the original colors exactly",
+        ColorTreatment.harmonise: "harmonise the palette while keeping the same color family",
+        ColorTreatment.mono: "convert the palette to a refined monochrome textile version",
+        ColorTreatment.invert: "invert light and dark tones in a tasteful textile way",
+        ColorTreatment.vintage: "apply a soft vintage faded textile look",
+    }
+
+    return f"""Use the uploaded textile image as the visual reference and generate a new production-ready seamless textile tile.
+
+Requirements:
+- Output one square image only, no border, no frame, no labels, no mockup.
+- Make {style_labels[req.pattern_style]}.
+- {color_labels[req.color_treatment]}.
+- Keep the same textile/print style, motif scale, brush texture, and design character.
+- Redraw edge motifs naturally so they continue across tile boundaries.
+- The left edge must match the right edge, and the top edge must match the bottom edge.
+- No visible join line, no box shape, no transparent ghosting, no blurred border band.
+- The tile should look like one continuous fabric pattern when repeated in a 3 by 3 grid.
+"""
+
+
+def _extract_gemini_image(response) -> Image.Image | None:
+    for part in getattr(response, "parts", []) or []:
+        as_image = getattr(part, "as_image", None)
+        if callable(as_image):
+            image = as_image()
+            if image is not None:
+                return image.convert("RGBA")
+
+        inline_data = getattr(part, "inline_data", None)
+        data = getattr(inline_data, "data", None)
+        if data:
+            return Image.open(io.BytesIO(data)).convert("RGBA")
+
+    return None
 
 
 def _png_bytes(tile: Image.Image) -> bytes:
